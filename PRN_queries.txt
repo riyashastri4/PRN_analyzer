@@ -1,0 +1,173 @@
+--Fetch user by username for login verification
+
+SELECT id, username, password_hash, role, is_active
+FROM users
+WHERE username = %s;
+
+
+-- Insert one audit event; called after every data-changing operation and login
+
+INSERT INTO audit_log (user_id, action, details, timestamp)
+VALUES (%s, %s, %s, %s);
+
+-- Fetch the 20 most recent audit entries with the username instead of raw user_id left join ensures entries survive even if the user account is later deleted
+
+SELECT a.id, u.username, a.action, a.details, a.timestamp
+FROM audit_log a
+LEFT JOIN users u ON a.user_id = u.id
+ORDER BY a.timestamp DESC
+LIMIT 20;
+
+
+-- Add a new student record
+
+INSERT INTO students (name, department, marks, enrolled_at)
+VALUES (%s, %s, %s, %s);
+
+-- View all students sorted by ID 
+
+SELECT id, name, department, marks, enrolled_at
+FROM students
+ORDER BY id;
+
+-- Search by department — LOWER() on both sides ensures case-insensitive match
+
+SELECT id, name, department, marks
+FROM students
+WHERE LOWER(department) = LOWER(%s)
+ORDER BY marks DESC;
+
+-- Update a student's marks by ID
+
+UPDATE students SET marks = %s WHERE id = %s;
+
+-- Update a student's department by ID
+
+UPDATE students SET department = %s WHERE id = %s;
+
+-- Delete a student (Admin only)
+
+DELETE FROM students WHERE id = %s;
+
+-- View a student's own record, filtered to their linked user_id
+
+SELECT id, name, department, marks, enrolled_at
+FROM students
+WHERE id = %s;
+
+
+-- Single-query live dashboard: count, average, highest, lowest marks
+
+SELECT
+    COUNT(*)            AS total_students,
+    ROUND(AVG(marks),2) AS avg_marks,
+    MAX(marks)          AS highest_marks,
+    MIN(marks)          AS lowest_marks
+FROM students;
+
+-- Department-wise analytics using GROUP BY
+
+SELECT
+    department,
+    COUNT(*)            AS students,
+    ROUND(AVG(marks),2) AS avg_marks,
+    MAX(marks)          AS highest,
+    MIN(marks)          AS lowest
+FROM students
+GROUP BY department
+ORDER BY avg_marks DESC;
+
+-- Grade distribution using conditional SUM with CASE
+
+SELECT
+    SUM(CASE WHEN marks >= 90              THEN 1 ELSE 0 END) AS A_grade,
+    SUM(CASE WHEN marks >= 75 AND marks < 90 THEN 1 ELSE 0 END) AS B_grade,
+    SUM(CASE WHEN marks >= 60 AND marks < 75 THEN 1 ELSE 0 END) AS C_grade,
+    SUM(CASE WHEN marks >= 40 AND marks < 60 THEN 1 ELSE 0 END) AS D_grade,
+    SUM(CASE WHEN marks <  40              THEN 1 ELSE 0 END) AS F_grade
+FROM students;
+
+
+-- Top 3 performers — ordered by marks descending, limit 3
+
+SELECT id, name, department, marks
+FROM students
+ORDER BY marks DESC
+LIMIT 3;
+
+-- Department leaderboard (departments ranked by average marks)
+
+SELECT department, ROUND(AVG(marks),2) AS avg_marks
+FROM students
+GROUP BY department
+ORDER BY avg_marks DESC;
+
+-- Add bonus marks to a whole department; LEAST() caps the result at 100 so no student can ever exceed full marks even with a large bonus
+
+UPDATE students
+SET marks = LEAST(marks + %s, 100)
+WHERE LOWER(department) = LOWER(%s);
+
+-- Export: find the overall average first so Python can filter above it
+
+SELECT AVG(marks) FROM students;
+
+-- Fetch all students above the overall average for CSV export
+
+SELECT id, name, department, marks, enrolled_at
+FROM students
+WHERE marks > %s
+ORDER BY marks DESC;
+
+
+-- Insert a new user account
+
+INSERT INTO users (username, password_hash, role, is_active, created_at)
+VALUES (%s, %s, %s, 1, %s);
+
+-- Insert a student record linked to a newly created student user
+
+INSERT INTO students (name, department, marks, user_id, enrolled_at)
+VALUES (%s, %s, %s, %s, %s);
+
+-- List all users — password_hash 
+
+SELECT id, username, role, is_active, created_at
+FROM users
+ORDER BY id;
+
+-- Toggle active status using a bitwise NOT trick (1→0, 0→1)
+
+UPDATE users SET is_active = 1 - is_active WHERE id = %s;
+
+-- Confirm new status after toggle
+
+SELECT username, is_active FROM users WHERE id = %s;
+
+
+-- View: assigns each student a letter grade derived from their marks
+
+CREATE VIEW student_grades AS
+SELECT
+    id, name, department, marks,
+    CASE
+        WHEN marks >= 90              THEN 'A'
+        WHEN marks >= 75 AND marks < 90 THEN 'B'
+        WHEN marks >= 60 AND marks < 75 THEN 'C'
+        WHEN marks >= 40 AND marks < 60 THEN 'D'
+        ELSE                               'F'
+    END AS grade
+FROM students;
+
+-- View: compute department leaderboard, refreshed on every SELECT
+
+CREATE VIEW dept_leaderboard AS
+SELECT
+    department,
+    COUNT(*)            AS total_students,
+    ROUND(AVG(marks),2) AS avg_marks,
+    MAX(marks)          AS highest,
+    MIN(marks)          AS lowest
+FROM students
+GROUP BY department
+ORDER BY avg_marks DESC;
